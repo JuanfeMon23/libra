@@ -6,23 +6,69 @@ processors:
     error_mode: ignore
     trace_statements:
       - delete_matching_keys(resource.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula)$")
-      - delete_matching_keys(span.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query|http\\.(request|response)\\.(body|header\\.(authorization|proxy-authorization|cookie|set-cookie|x-api-key)))$")
+      - delete_matching_keys(span.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query|http\\.(request|response)\\.(body|header\\.(authorization|proxy-authorization|cookie|set-cookie|x-api-key))|net[._]peer[._]ip|client[._]address|net[._]sock[._]peer[._]addr|http[._]client_ip|http[._]user_agent|user_agent[._]original|http[._]host|http[._]server_name)$")
       - replace_pattern(span.attributes["http.url"], "\\?.*$", "?[REDACTED]")
       - replace_pattern(span.attributes["url.full"], "\\?.*$", "?[REDACTED]")
       - replace_pattern(span.attributes["http.target"], "\\?.*$", "?[REDACTED]")
+      - set(span.attributes["http.target"], span.attributes["http.route"]) where span.attributes["http.route"] != nil and span.attributes["http.target"] != nil
+      - set(span.attributes["url.path"], span.attributes["http.route"]) where span.attributes["http.route"] != nil and span.attributes["url.path"] != nil
+      - replace_pattern(span.attributes["http.url"], "^([A-Za-z][A-Za-z0-9+.-]*://).*$", "$$1") where span.attributes["http.route"] != nil and span.attributes["http.url"] != nil
+      - set(span.attributes["http.url"], Concat([span.attributes["http.url"], span.attributes["http.route"]], "")) where span.attributes["http.route"] != nil and span.attributes["http.url"] != nil and IsMatch(span.attributes["http.url"], "://$")
+      - set(span.attributes["http.url"], span.attributes["http.route"]) where span.attributes["http.route"] != nil and span.attributes["http.url"] != nil and not IsMatch(span.attributes["http.url"], "^[A-Za-z][A-Za-z0-9+.-]*://")
+      - replace_pattern(span.attributes["url.full"], "^([A-Za-z][A-Za-z0-9+.-]*://).*$", "$$1") where span.attributes["http.route"] != nil and span.attributes["url.full"] != nil
+      - set(span.attributes["url.full"], Concat([span.attributes["url.full"], span.attributes["http.route"]], "")) where span.attributes["http.route"] != nil and span.attributes["url.full"] != nil and IsMatch(span.attributes["url.full"], "://$")
+      - set(span.attributes["url.full"], span.attributes["http.route"]) where span.attributes["http.route"] != nil and span.attributes["url.full"] != nil and not IsMatch(span.attributes["url.full"], "^[A-Za-z][A-Za-z0-9+.-]*://")
+      - replace_pattern(span.attributes["http.target"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where span.attributes["http.route"] == nil
+      - replace_pattern(span.attributes["url.path"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where span.attributes["http.route"] == nil
+      - replace_pattern(span.attributes["http.url"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where span.attributes["http.route"] == nil
+      - replace_pattern(span.attributes["url.full"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where span.attributes["http.route"] == nil
+      - replace_pattern(span.attributes["http.route"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]")
+      - replace_pattern(span.name, "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]")
       - replace_pattern(span.attributes["db.statement"], "'(?:[^']|'')*'", "?")
       - replace_pattern(span.attributes["db.statement"], "\\b\\d+(?:\\.\\d+)?\\b", "?")
       - replace_pattern(span.attributes["db.query.text"], "'(?:[^']|'')*'", "?")
       - replace_pattern(span.attributes["db.query.text"], "\\b\\d+(?:\\.\\d+)?\\b", "?")
     log_statements:
       - delete_matching_keys(resource.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula)$")
-      - delete_matching_keys(log.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query|http\\.(request|response)\\.(body|header\\.(authorization|proxy-authorization|cookie|set-cookie|x-api-key)))$")
+      - delete_matching_keys(log.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query|http\\.(request|response)\\.(body|header\\.(authorization|proxy-authorization|cookie|set-cookie|x-api-key))|net[._]peer[._]ip|client[._]address|net[._]sock[._]peer[._]addr|http[._]client_ip|http[._]user_agent|user_agent[._]original|http[._]host|http[._]server_name)$")
       - replace_pattern(log.attributes["http.url"], "\\?.*$", "?[REDACTED]")
       - replace_pattern(log.attributes["url.full"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(log.attributes["http.target"], "\\?.*$", "?[REDACTED]")
+      - set(log.attributes["http.target"], log.attributes["http.route"]) where log.attributes["http.route"] != nil and log.attributes["http.target"] != nil
+      - set(log.attributes["url.path"], log.attributes["http.route"]) where log.attributes["http.route"] != nil and log.attributes["url.path"] != nil
+      - replace_pattern(log.attributes["http.url"], "^([A-Za-z][A-Za-z0-9+.-]*://).*$", "$$1") where log.attributes["http.route"] != nil and log.attributes["http.url"] != nil
+      - set(log.attributes["http.url"], Concat([log.attributes["http.url"], log.attributes["http.route"]], "")) where log.attributes["http.route"] != nil and log.attributes["http.url"] != nil and IsMatch(log.attributes["http.url"], "://$")
+      - set(log.attributes["http.url"], log.attributes["http.route"]) where log.attributes["http.route"] != nil and log.attributes["http.url"] != nil and not IsMatch(log.attributes["http.url"], "^[A-Za-z][A-Za-z0-9+.-]*://")
+      - replace_pattern(log.attributes["url.full"], "^([A-Za-z][A-Za-z0-9+.-]*://).*$", "$$1") where log.attributes["http.route"] != nil and log.attributes["url.full"] != nil
+      - set(log.attributes["url.full"], Concat([log.attributes["url.full"], log.attributes["http.route"]], "")) where log.attributes["http.route"] != nil and log.attributes["url.full"] != nil and IsMatch(log.attributes["url.full"], "://$")
+      - set(log.attributes["url.full"], log.attributes["http.route"]) where log.attributes["http.route"] != nil and log.attributes["url.full"] != nil and not IsMatch(log.attributes["url.full"], "^[A-Za-z][A-Za-z0-9+.-]*://")
+      - replace_pattern(log.attributes["http.target"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where log.attributes["http.route"] == nil
+      - replace_pattern(log.attributes["url.path"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where log.attributes["http.route"] == nil
+      - replace_pattern(log.attributes["http.url"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where log.attributes["http.route"] == nil
+      - replace_pattern(log.attributes["url.full"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where log.attributes["http.route"] == nil
+      - replace_pattern(log.attributes["http.route"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]")
       - replace_pattern(log.attributes["db.statement"], "'(?:[^']|'')*'", "?")
     metric_statements:
       - delete_matching_keys(resource.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula)$")
-      - delete_matching_keys(datapoint.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query)$")
+      - delete_matching_keys(datapoint.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query|net[._]peer[._]ip|client[._]address|net[._]sock[._]peer[._]addr|http[._]client_ip|http[._]user_agent|user_agent[._]original|http[._]host|http[._]server_name)$")
+      - replace_pattern(datapoint.attributes["http.url"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(datapoint.attributes["url.full"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(datapoint.attributes["http.target"], "\\?.*$", "?[REDACTED]")
+      - set(datapoint.attributes["http.target"], datapoint.attributes["http.route"]) where datapoint.attributes["http.route"] != nil and datapoint.attributes["http.target"] != nil
+      - set(datapoint.attributes["url.path"], datapoint.attributes["http.route"]) where datapoint.attributes["http.route"] != nil and datapoint.attributes["url.path"] != nil
+      - replace_pattern(datapoint.attributes["http.url"], "^([A-Za-z][A-Za-z0-9+.-]*://).*$", "$$1") where datapoint.attributes["http.route"] != nil and datapoint.attributes["http.url"] != nil
+      - set(datapoint.attributes["http.url"], Concat([datapoint.attributes["http.url"], datapoint.attributes["http.route"]], "")) where datapoint.attributes["http.route"] != nil and datapoint.attributes["http.url"] != nil and IsMatch(datapoint.attributes["http.url"], "://$")
+      - set(datapoint.attributes["http.url"], datapoint.attributes["http.route"]) where datapoint.attributes["http.route"] != nil and datapoint.attributes["http.url"] != nil and not IsMatch(datapoint.attributes["http.url"], "^[A-Za-z][A-Za-z0-9+.-]*://")
+      - replace_pattern(datapoint.attributes["url.full"], "^([A-Za-z][A-Za-z0-9+.-]*://).*$", "$$1") where datapoint.attributes["http.route"] != nil and datapoint.attributes["url.full"] != nil
+      - set(datapoint.attributes["url.full"], Concat([datapoint.attributes["url.full"], datapoint.attributes["http.route"]], "")) where datapoint.attributes["http.route"] != nil and datapoint.attributes["url.full"] != nil and IsMatch(datapoint.attributes["url.full"], "://$")
+      - set(datapoint.attributes["url.full"], datapoint.attributes["http.route"]) where datapoint.attributes["http.route"] != nil and datapoint.attributes["url.full"] != nil and not IsMatch(datapoint.attributes["url.full"], "^[A-Za-z][A-Za-z0-9+.-]*://")
+      - replace_pattern(datapoint.attributes["http.target"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where datapoint.attributes["http.route"] == nil
+      - replace_pattern(datapoint.attributes["url.path"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where datapoint.attributes["http.route"] == nil
+      - replace_pattern(datapoint.attributes["http.url"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where datapoint.attributes["http.route"] == nil
+      - replace_pattern(datapoint.attributes["url.full"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]") where datapoint.attributes["http.route"] == nil
+      - replace_pattern(datapoint.attributes["http.route"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]")
+      - replace_pattern(datapoint.attributes["span.name"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]")
+      - replace_pattern(datapoint.attributes["span_name"], "/(?:\\d|[A-Za-z][A-Za-z_-]+\\d|[A-UW-Za-uw-z]\\d|[0-9a-fA-F]{16}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-)[^/?#\\s]*", "/[REDACTED]")
 
 service:
   pipelines:

@@ -4,26 +4,30 @@ import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind
 from tests.conftest import TelemetryHarness
 
 from libra_sdk import REDACTED, RedactingSpanProcessor, RedactionLogFilter
 
 
-def build_processed_span(attributes=None, events=(), allow_attributes=()):
+def build_processed_span(
+    attributes=None, events=(), allow_attributes=(), kind=SpanKind.INTERNAL, name="operacion"
+):
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(
         RedactingSpanProcessor(SimpleSpanProcessor(exporter), allow_attributes=allow_attributes)
     )
-    with provider.get_tracer("prueba").start_as_current_span("operacion") as span:
+    with provider.get_tracer("prueba").start_as_current_span(name, kind=kind) as span:
         span.set_attributes(attributes or {})
         for event_name, event_attributes in events:
             span.add_event(event_name, event_attributes)
     return exporter.get_finished_spans()[0]
 
 
-def redact_attributes(attributes, allow_attributes=()):
-    return dict(build_processed_span(attributes, allow_attributes=allow_attributes).attributes)
+def redact_attributes(attributes, allow_attributes=(), kind=SpanKind.INTERNAL):
+    span = build_processed_span(attributes, allow_attributes=allow_attributes, kind=kind)
+    return dict(span.attributes)
 
 
 def test_se_elimina_el_query_string_de_las_urls():
@@ -90,6 +94,102 @@ def test_la_lista_de_permitidos_exime_solo_la_regla_por_nombre():
     assert attributes["app.display_name"] == "tienda"
     assert attributes["user.email"] == REDACTED
     assert attributes["http.request.header.cookie"] == REDACTED
+
+
+SERVER_ATTRIBUTES = {
+    "http.route": "/api/v1/results/{order_number}",
+    "http.target": "/api/v1/results/ABC123",
+    "http.url": "http://127.0.0.1:8200/api/v1/results/ABC123?x=1",
+    "url.full": "http://127.0.0.1:8200/api/v1/results/ABC123",
+    "url.path": "/api/v1/results/ABC123",
+    "net.peer.ip": "10.0.0.5",
+    "client.address": "10.0.0.5",
+    "net.sock.peer.addr": "10.0.0.5",
+    "http.client_ip": "10.0.0.5",
+    "http.user_agent": "Mozilla/5.0",
+    "user_agent.original": "Mozilla/5.0",
+    "http.host": "127.0.0.1:8200",
+    "server.address": "127.0.0.1",
+    "http.server_name": "acuarius",
+    "http.method": "GET",
+}
+
+
+def test_el_span_de_servidor_reemplaza_la_ruta_concreta_por_el_patron():
+    span = build_processed_span(
+        SERVER_ATTRIBUTES, kind=SpanKind.SERVER, name="GET /api/v1/results/ABC123"
+    )
+
+    attributes = dict(span.attributes)
+    pattern = "/api/v1/results/{order_number}"
+    assert attributes["http.route"] == pattern
+    assert attributes["http.target"] == pattern
+    assert attributes["url.path"] == pattern
+    assert attributes["http.url"] == f"http://{pattern}"
+    assert attributes["url.full"] == f"http://{pattern}"
+    assert attributes["http.method"] == "GET"
+    assert span.name == f"GET {pattern}"
+    assert "ABC123" not in str(attributes)
+
+
+def test_el_span_de_servidor_elimina_ip_user_agent_y_host():
+    attributes = redact_attributes(SERVER_ATTRIBUTES, kind=SpanKind.SERVER)
+
+    removed = {
+        "net.peer.ip",
+        "client.address",
+        "net.sock.peer.addr",
+        "http.client_ip",
+        "http.user_agent",
+        "user_agent.original",
+        "http.host",
+        "server.address",
+        "http.server_name",
+    }
+    assert removed.isdisjoint(attributes)
+
+
+def test_la_lista_de_permitidos_no_exime_ruta_ip_ni_user_agent():
+    attributes = redact_attributes(
+        SERVER_ATTRIBUTES,
+        allow_attributes=["http.target", "http.user_agent", "net.peer.ip", "http.host"],
+        kind=SpanKind.SERVER,
+    )
+
+    assert attributes["http.target"] == "/api/v1/results/{order_number}"
+    assert "http.user_agent" not in attributes
+    assert "net.peer.ip" not in attributes
+    assert "http.host" not in attributes
+
+
+def test_el_span_de_cliente_sin_ruta_conocida_enmascara_segmentos_identificadores():
+    span = build_processed_span(
+        {
+            "http.url": "http://leo.test:8000/patients/12345/orders/ABC123?token=x",
+            "url.full": "http://leo.test/api/v1/items/3f2b8c1e-9d4a-4b6e-8f10-0a1b2c3d4e5f",
+            "http.target": "/files/deadbeef0123/v2/info",
+            "server.address": "leo.test",
+        },
+        kind=SpanKind.CLIENT,
+        name="GET /patients/12345",
+    )
+
+    attributes = dict(span.attributes)
+    assert attributes["http.url"] == (f"http://leo.test:8000/patients/{REDACTED}/orders/{REDACTED}")
+    assert attributes["url.full"] == f"http://leo.test/api/v1/items/{REDACTED}"
+    assert attributes["http.target"] == f"/files/{REDACTED}/v2/info"
+    assert attributes["server.address"] == "leo.test"
+    assert span.name == f"GET /patients/{REDACTED}"
+
+
+def test_las_rutas_sin_identificadores_quedan_intactas():
+    attributes = redact_attributes(
+        {"http.url": "http://leo.test/api/v1/patients/search", "http.target": "/health"},
+        kind=SpanKind.CLIENT,
+    )
+
+    assert attributes["http.url"] == "http://leo.test/api/v1/patients/search"
+    assert attributes["http.target"] == "/health"
 
 
 def test_db_statement_conserva_la_forma_sin_valores_literales():

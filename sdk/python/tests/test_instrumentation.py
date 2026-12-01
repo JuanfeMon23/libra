@@ -119,3 +119,17 @@ async def test_el_motor_async_de_sqlalchemy_produce_spans_con_sentencia_redactad
     ]
     assert statements == ["SELECT ? WHERE ? = ?"]
     telemetry.shutdown()
+
+
+async def test_ningun_span_exporta_el_id_concreto_de_la_ruta(harness: TelemetryHarness, get_path):
+    await get_path("/items/12345", headers={"User-Agent": "agente-secreto"})
+
+    spans = harness.finished_spans()
+    server_span = harness.server_spans()[0]
+    assert server_span.attributes["http.route"] == "/items/{item_id}"
+    for span in spans:
+        exported = f"{span.name} {' '.join(str(value) for value in span.attributes.values())}"
+        assert "12345" not in exported
+    assert "agente-secreto" not in str([dict(span.attributes) for span in spans])
+    for removed_key in ("net.peer.ip", "http.user_agent", "http.host", "http.server_name"):
+        assert removed_key not in server_span.attributes

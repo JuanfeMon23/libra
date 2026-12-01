@@ -28,7 +28,7 @@ function New-HexId([int]$bytes) {
     -join ($buffer | ForEach-Object { $_.ToString('x2') })
 }
 
-function New-TestSpan([string]$traceId, [hashtable]$extraAttributes) {
+function New-TestSpan([string]$traceId, [hashtable]$extraAttributes, [string]$spanName = 'GET /smoke', [int]$spanKind = 2) {
     $attributes = @(@{ key = 'keep'; value = @{ stringValue = 'ok' } })
     foreach ($attributeName in $extraAttributes.Keys) {
         $attributes += @{ key = $attributeName; value = @{ stringValue = $extraAttributes[$attributeName] } }
@@ -37,7 +37,7 @@ function New-TestSpan([string]$traceId, [hashtable]$extraAttributes) {
     @{ resourceSpans = @(@{
         resource = @{ attributes = @(@{ key = 'service.name'; value = @{ stringValue = 'libra-smoke' } }) }
         scopeSpans = @(@{ spans = @(@{
-            traceId = $traceId; spanId = (New-HexId 8); name = 'GET /smoke'; kind = 2
+            traceId = $traceId; spanId = (New-HexId 8); name = $spanName; kind = $spanKind
             startTimeUnixNano = "$startNanos"; endTimeUnixNano = "$($startNanos + 40000000)"
             attributes = $attributes
         }) })
@@ -100,6 +100,35 @@ if ($sensitiveTrace) {
     Write-Check 'query de http.url redactada' ($sensitiveTrace -notmatch 'SECRETO123')
     Write-Check 'literales de db.statement redactados' ($sensitiveTrace -notmatch 'ABC123' -and $sensitiveTrace -match 'doc = \?')
     Write-Check 'atributos no sensibles intactos' ($sensitiveTrace -match '"keep"')
+}
+
+# 3b. Rutas con identificadores y datos de cliente (segunda barrera de privacidad del collector)
+$clientDataAttributes = @{ 'net.peer.ip' = '10.9.8.7'; 'client.address' = '10.9.8.6'; 'net.sock.peer.addr' = '10.9.8.5'; 'http.client_ip' = '10.9.8.4'
+    'http.user_agent' = 'AgenteSmoke/9.9'; 'user_agent.original' = 'AgenteSmoke/9.9'; 'http.host' = 'host-smoke.interno'; 'http.server_name' = 'servidor-smoke.interno' }
+$routeTraceId = New-HexId 16
+$noRouteTraceId = New-HexId 16
+$routeAttributes = @{ 'http.route' = '/api/v1/results/{order_number}'; 'http.target' = '/api/v1/results/ABC123'; 'url.path' = '/api/v1/results/ABC123'
+    'http.url' = 'http://127.0.0.1:8200/api/v1/results/ABC123'; 'url.full' = 'http://127.0.0.1:8200/api/v1/results/ABC123' } + $clientDataAttributes
+$noRouteAttributes = @{ 'http.target' = '/patients/12345?x=1'; 'url.path' = '/patients/12345'; 'http.url' = 'http://svc.interno/patients/12345'
+    'url.full' = 'http://svc.interno/patients/12345' } + $clientDataAttributes
+$null = Invoke-RestMethod -Uri $otlpTracesUrl -Method Post -ContentType 'application/json' -Body (New-TestSpan $routeTraceId $routeAttributes 'GET /api/v1/results/{order_number}' 2)
+$null = Invoke-RestMethod -Uri $otlpTracesUrl -Method Post -ContentType 'application/json' -Body (New-TestSpan $noRouteTraceId $noRouteAttributes 'GET /patients/12345' 3)
+$routeTrace = Get-TempoTrace $routeTraceId
+$noRouteTrace = Get-TempoTrace $noRouteTraceId
+Write-Check 'trazas con ruta aparecen en Tempo' ($null -ne $routeTrace -and $null -ne $noRouteTrace)
+$leakedValues = @('ABC123', '12345', '127.0.0.1', '8200', '10.9.8', 'AgenteSmoke', 'host-smoke', 'servidor-smoke')
+foreach ($traceCase in @(@{ label = 'con http.route'; body = $routeTrace }, @{ label = 'sin http.route'; body = $noRouteTrace })) {
+    if (-not $traceCase.body) { continue }
+    $leaked = @($leakedValues | Where-Object { $traceCase.body.Contains($_) })
+    Write-Check "span $($traceCase.label): ningun valor concreto en Tempo" ($leaked.Count -eq 0) "($($leaked -join ', '))"
+    Write-Check "span $($traceCase.label): atributos de cliente borrados" ($traceCase.body -notmatch 'net\.peer\.ip|client\.address|net\.sock\.peer\.addr|http\.client_ip|user_agent|http\.host|http\.server_name')
+}
+if ($routeTrace) {
+    Write-Check 'con http.route: target, path y URLs quedan en el patron' ($routeTrace -match '/api/v1/results/\{order_number\}' -and $routeTrace -match 'http:///api/v1/results/\{order_number\}')
+}
+if ($noRouteTrace) {
+    Write-Check 'sin http.route: segmentos redactados' ($noRouteTrace -match '/patients/\[REDACTED\]')
+    Write-Check 'sin http.route: nombre del span redactado' ($noRouteTrace -match 'GET /patients/\[REDACTED\]')
 }
 
 # 4. Fuentes de datos y su salud

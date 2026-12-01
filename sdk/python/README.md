@@ -48,6 +48,8 @@ telemetry = setup_telemetry(app, "mi-servicio", version="1.0.0", engine=engine)
 
 Antes de exportar, un `SpanProcessor` y un filtro de logs enmascaran con `[REDACTED]`: query strings de URLs, `user.email`, `enduser.id`, cabeceras Authorization/Cookie/Set-Cookie, cualquier atributo cuyo nombre contenga `document`, `password`, `token`, `secret`, `email`, `phone` o `name` (salvo `service.name`, `span.name` y otros estandar de OTel), y los valores literales de `db.statement` (queda la forma con parametros). No se puede desactivar. `allow_attributes=["app.display_name"]` solo exime atributos de la regla por nombre; las categorias explicitas (correo, `enduser.id`, cabeceras de autenticacion) no son eximibles.
 
+Tambien son obligatorias (no eximibles con `allow_attributes`): la ruta concreta se sustituye por el patron `http.route` en `http.target`, `http.url`, `url.full`, `url.path` y el nombre del span (sin patron, p. ej. en httpx hacia Leo o Incubus, cada segmento que parece un identificador pasa a `[REDACTED]`), y se eliminan `net.peer.ip`, `client.address`, `net.sock.peer.addr`, `http.client_ip`, `http.user_agent`, `user_agent.original`, `http.server_name` y, en spans de servidor, `http.host` y `server.address`.
+
 ## Desarrollo
 
 ```bash
