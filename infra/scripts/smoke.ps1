@@ -151,6 +151,63 @@ foreach ($dashboardUid in $expectedDashboardUids) {
     Write-Check "tablero $dashboardUid provisionado" ($foundDashboardUids -contains $dashboardUid)
 }
 
+# 6. Cada consulta de cada panel de ying-harness y claude-code se ejecuta por /api/ds/query sin error.
+#    Las variables del tablero y las macros de Prometheus/Loki que resuelve el navegador se sustituyen aquí por valores equivalentes.
+function Get-DashboardPanels($panelList) {
+    foreach ($panel in $panelList) {
+        if ($panel.type -ne 'row') { $panel }
+        if ($panel.panels) { Get-DashboardPanels $panel.panels }
+    }
+}
+function Expand-QueryText([string]$text) {
+    $text = $text -replace '\$\{?(sesion|session)\}?', '.*'
+    $text = $text -replace '\$__range', '30d'
+    $text -replace '\$__auto', '1h'
+}
+foreach ($dashboardUid in @('ying-harness', 'claude-code')) {
+    $dashboardJson = (Invoke-Grafana "/api/dashboards/uid/$dashboardUid").dashboard
+    $panelCount = 0; $queryCount = 0; $queryFailures = @()
+    foreach ($panel in @(Get-DashboardPanels $dashboardJson.panels)) {
+        if (-not $panel.targets) { continue }
+        $panelCount++
+        foreach ($target in @($panel.targets)) {
+            $queryCount++
+            $query = @{ refId = $target.refId; datasource = @{ uid = $target.datasource.uid; type = $target.datasource.type }; intervalMs = 3600000; maxDataPoints = 500 }
+            if ($target.rawSql) { $query.rawSql = Expand-QueryText $target.rawSql; $query.format = $target.format; $query.rawQuery = $true; $query.editorMode = 'code' }
+            if ($target.expr) {
+                $query.expr = Expand-QueryText $target.expr
+                if ($target.datasource.uid -eq 'loki') { $query.queryType = $target.queryType }
+                else { $query.instant = [bool]$target.instant; $query.range = [bool]$target.range }
+                if ($target.interval) { $query.interval = $target.interval }
+            }
+            $body = @{ queries = @($query); from = 'now-30d'; to = 'now' } | ConvertTo-Json -Depth 10
+            try {
+                $response = Invoke-RestMethod -Uri "$grafanaUrl/api/ds/query" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 60
+                $queryError = $response.results.($target.refId).error
+                if ($queryError) { $queryFailures += "[$($panel.title)/$($target.refId)] $queryError" }
+            } catch {
+                $queryFailures += "[$($panel.title)/$($target.refId)] $($_.Exception.Message)"
+            }
+        }
+    }
+    Write-Check "tablero $dashboardUid`: $queryCount consultas de $panelCount paneles sin error" ($queryFailures.Count -eq 0) "($($queryFailures -join ' | '))"
+    $panelsWithoutDescription = @(Get-DashboardPanels $dashboardJson.panels | Where-Object { $_.type -ne 'text' -and -not $_.description } | ForEach-Object { $_.title })
+    Write-Check "tablero $dashboardUid`: todos los paneles tienen descripcion" ($panelsWithoutDescription.Count -eq 0) "($($panelsWithoutDescription -join ', '))"
+}
+
+# 7. Retención de 30 días (720h) leída por cada componente
+$prometheusFlags = Invoke-Grafana '/api/datasources/proxy/uid/prometheus/api/v1/status/flags'
+$prometheusRetention = $prometheusFlags.data.'storage.tsdb.retention.time'
+Write-Check 'retencion Prometheus = 30d' ($prometheusRetention -eq '30d') "($prometheusRetention)"
+$lokiConfig = docker compose -f $composeFile exec -T lgtm curl -fsS http://127.0.0.1:3100/config
+$lokiRetentionEnabled = [bool]($lokiConfig -match 'retention_enabled: true')
+$lokiRetentionPeriod = ($lokiConfig | Select-String -Pattern '^\s+retention_period: (\S+)' | Select-Object -First 1).Matches.Groups[1].Value
+Write-Check 'retencion Loki = 30d con compactor con borrado' ($lokiRetentionEnabled -and $lokiRetentionPeriod -eq '30d') "(retention_enabled=$lokiRetentionEnabled, retention_period=$lokiRetentionPeriod)"
+$tempoConfig = docker compose -f $composeFile exec -T lgtm curl -fsS http://127.0.0.1:3200/status/config
+$tempoRetentions = @($tempoConfig | Select-String -Pattern '^\s+block_retention: (\S+)' | ForEach-Object { $_.Matches.Groups[1].Value })
+$tempoAllExpected = ($tempoRetentions.Count -ge 1) -and (@($tempoRetentions | Where-Object { $_ -ne '720h0m0s' }).Count -eq 0)
+Write-Check 'retencion Tempo = 720h' $tempoAllExpected "($($tempoRetentions -join ', '))"
+
 if ($failures.Count -gt 0) {
     Write-Host "`n$($failures.Count) comprobaciones fallaron."
     exit 1

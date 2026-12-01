@@ -6,29 +6,44 @@
     "harness"
   ],
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "timezone": "browser",
   "refresh": "30s",
   "time": {
-    "from": "now-30d",
+    "from": "now-7d",
     "to": "now"
   },
+  "description": "Salud del harness Ying: subagentes, reglas, verificación, RAG y hooks. Fuente: Postgres ying-harness (tabla events).",
+  "links": [
+    {
+      "title": "Claude Code · misma sesión",
+      "type": "link",
+      "icon": "dashboard",
+      "url": "/d/claude-code?var-session=${sesion}",
+      "targetBlank": false,
+      "keepTime": true,
+      "includeVars": false,
+      "tooltip": "Abre el tablero Claude Code con la sesión elegida aquí (en «Todas» se ve todo)."
+    }
+  ],
   "templating": {
     "list": [
       {
-        "name": "evento",
-        "label": "Evento de hook",
+        "name": "sesion",
+        "label": "Sesión",
         "type": "query",
         "datasource": {
           "type": "grafana-postgresql-datasource",
           "uid": "ying-harness"
         },
-        "query": "SELECT DISTINCT datos->>'evento' FROM events WHERE tipo = 'hook' AND datos->>'evento' IS NOT NULL ORDER BY 1",
-        "definition": "SELECT DISTINCT datos->>'evento' FROM events WHERE tipo = 'hook'",
+        "query": "SELECT DISTINCT sesion FROM events WHERE $__timeFilter(ts) AND sesion <> '' ORDER BY 1",
+        "definition": "Sesiones del periodo",
         "includeAll": true,
-        "multi": true,
+        "allValue": ".*",
+        "multi": false,
         "refresh": 2,
+        "sort": 0,
         "current": {
           "text": "All",
           "value": "$__all"
@@ -39,17 +54,46 @@
   "panels": [
     {
       "id": 1,
-      "title": "Bloqueos por regla",
-      "type": "bargauge",
+      "type": "text",
+      "title": "Cómo leer este tablero",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 12,
-        "h": 8
+        "w": 24,
+        "h": 7
       },
+      "options": {
+        "mode": "markdown",
+        "content": "**Qué es:** la salud del harness Ying (los hooks, reglas y subagentes que rodean a Claude Code). Los datos salen de la base `ying_telemetry`, tabla `events`.\n**Periodo y sesión:** arriba a la derecha eliges el periodo; la lista «Sesión» filtra casi todo a una sola sesión de Claude Code (en «Todas» se ve todo).\n**Colores:** verde = bien, amarillo = vigilar, rojo = mal. Pasa el ratón por la «i» de cada panel para ver qué mide y qué valor es bueno.\n**Orden:** Resumen (¿va bien?) → Subagentes (cuánto cuestan y tardan) → Reglas (qué se bloquea) → Verificación (pruebas) → RAG (búsqueda en la bóveda) → Hooks (velocidad interna).\n**Tiempos:** los de hooks aquí son solo la lógica interna; la duración real (con el arranque de Python) está en el tablero «Claude Code» (enlace «Claude Code · misma sesión»)."
+      }
+    },
+    {
+      "id": 2,
+      "type": "row",
+      "title": "Resumen",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Encargos",
+      "description": "Cuántas veces Claude delegó trabajo a un subagente en el periodo. No es bueno ni malo por sí mismo: mide cuánta actividad hay. Si cae a cero, el harness no está registrando encargos.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 6,
+        "h": 5
       },
       "targets": [
         {
@@ -58,14 +102,346 @@
             "type": "grafana-postgresql-datasource",
             "uid": "ying-harness"
           },
-          "rawSql": "SELECT COALESCE(datos->>'regla', '(sin regla)') AS regla, count(*) AS n FROM events WHERE tipo = 'bloqueo' AND $__timeFilter(ts) GROUP BY 1 ORDER BY 2 DESC",
+          "rawSql": "SELECT count(*) AS encargos FROM events WHERE tipo = 'encargo' AND $__timeFilter(ts) AND sesion ~ '$sesion'",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin datos en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Subagentes verdes a la primera",
+      "description": "De los subagentes que tenían pruebas que correr, qué porcentaje terminó con la verificación en verde SIN que el harness los bloqueara antes. Mide la calidad del primer intento. Bueno: 80 % o más (verde). Regular: entre 50 % y 80 %. Malo: menos de 50 % (rojo): los subagentes entregan trabajo que luego hay que corregir. Los que no tenían pruebas no cuentan.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 8,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT 100.0 * count(*) FILTER (WHERE datos->>'verificacion' = 'verde' AND COALESCE((datos->>'bloqueos_verificacion')::int, 0) = 0)\n       / NULLIF(count(*) FILTER (WHERE datos->>'verificacion' IN ('verde', 'rojo')), 0) AS pct\nFROM events WHERE tipo = 'subagente' AND $__timeFilter(ts) AND sesion ~ '$sesion'",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "Sin datos en el periodo",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Bloqueos totales",
+      "description": "Cuántas veces una regla del harness impidió una acción (un comando o una edición) en el periodo. Un número alto no es necesariamente malo: significa que las reglas están trabajando. Es sospechoso si sube de golpe (algo se está haciendo mal una y otra vez) o si siempre es cero (quizá las reglas no se aplican).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT count(*) AS bloqueos FROM events WHERE tipo = 'bloqueo' AND $__timeFilter(ts) AND sesion ~ '$sesion'",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin datos en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Subagentes terminados",
+      "description": "Cuántos subagentes terminaron su trabajo y quedaron registrados en el periodo. Si es mucho menor que «Encargos», hay encargos sin registro de cierre (por ejemplo, interrumpidos).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 8,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT count(*) AS subagentes FROM events WHERE tipo = 'subagente' AND $__timeFilter(ts) AND sesion ~ '$sesion'",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin datos en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "Subagentes",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "barchart",
+      "title": "Duración media y p95 por tipo (segundos)",
+      "description": "Cuánto tarda un subagente de cada tipo en terminar. «Media» es el tiempo típico; «p95» es el tiempo que supera solo 1 de cada 20 encargos (los casos lentos). Bueno: p95 no mucho mayor que la media (por ejemplo, menos del doble). Malo: p95 de muchos minutos o muy por encima de la media, señal de encargos que se atascan.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT COALESCE(NULLIF(agente, ''), datos->>'subagente', '(sin tipo)') AS tipo, avg((datos->>'segundos')::numeric) AS media,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY (datos->>'segundos')::numeric) AS p95\nFROM events WHERE tipo = 'subagente' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1 ORDER BY 2 DESC",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "Sin subagentes en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "tipo",
+        "orientation": "horizontal",
+        "legend": {
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "barchart",
+      "title": "Tokens por tipo de subagente",
+      "description": "Cuántos tokens (trozos de texto que el modelo lee y escribe) gastó cada tipo de subagente: entrada (lo nuevo que lee), salida (lo que escribe) y caché (lo que reutiliza de la memoria y sale mucho más barato). Referencia: la caché lectura debería ser la barra más grande; si domina la entrada, se está pagando de más.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT COALESCE(NULLIF(agente, ''), datos->>'subagente', '(sin tipo)') AS tipo, sum((datos->>'tokens_entrada')::bigint) AS entrada, sum((datos->>'tokens_salida')::bigint) AS salida,\n       sum((datos->>'tokens_cache_lectura')::bigint) AS cache_lectura, sum((datos->>'tokens_cache_escritura')::bigint) AS cache_escritura\nFROM events WHERE tipo = 'subagente' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1 ORDER BY 2 DESC",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin subagentes en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "tipo",
+        "orientation": "horizontal",
+        "stacking": "normal",
+        "legend": {
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "Acierto de caché por tipo (%)",
+      "description": "Del total de tokens que leyó cada subagente, qué parte venía de la caché (memoria reutilizada, mucho más barata): lectura / (entrada + lectura + escritura). Bueno: 80 % o más (verde). Regular: 50-80 %. Malo: menos de 50 % (rojo): el subagente reenvía contexto que no se reaprovecha y cuesta más.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT COALESCE(NULLIF(agente, ''), datos->>'subagente', '(sin tipo)') AS tipo,\n       100.0 * sum((datos->>'tokens_cache_lectura')::numeric) / NULLIF(sum((datos->>'tokens_entrada')::numeric + (datos->>'tokens_cache_lectura')::numeric + (datos->>'tokens_cache_escritura')::numeric), 0) AS acierto\nFROM events WHERE tipo = 'subagente' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1 ORDER BY 2 DESC",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "noValue": "Sin subagentes en el periodo",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          }
+        },
         "overrides": []
       },
       "options": {
@@ -74,24 +450,25 @@
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [],
-          "fields": "/^n$/",
+          "fields": "/^acierto$/",
           "values": true
         }
       }
     },
     {
-      "id": 2,
-      "title": "Latencia de hooks p50 / p95 (ms)",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 12,
-        "h": 8
-      },
+      "id": 11,
+      "type": "bargauge",
+      "title": "Herramientas por encargo (promedio)",
+      "description": "Cuántas veces, en promedio, usa un subagente de cada tipo sus herramientas (leer, editar, ejecutar comandos) en un encargo. Sirve para ver qué tipos trabajan mucho. No hay un valor «bueno»: un salto repentino respecto a lo habitual indica encargos que dan vueltas o están mal acotados.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 22,
+        "w": 8,
+        "h": 8
       },
       "targets": [
         {
@@ -100,7 +477,143 @@
             "type": "grafana-postgresql-datasource",
             "uid": "ying-harness"
           },
-          "rawSql": "SELECT $__timeGroupAlias(ts, $__interval), percentile_cont(0.5) WITHIN GROUP (ORDER BY (datos->>'ms')::float) AS p50, percentile_cont(0.95) WITHIN GROUP (ORDER BY (datos->>'ms')::float) AS p95 FROM events WHERE tipo = 'hook' AND datos->>'evento' IN ($evento) AND $__timeFilter(ts) GROUP BY 1 ORDER BY 1",
+          "rawSql": "SELECT COALESCE(NULLIF(agente, ''), datos->>'subagente', '(sin tipo)') AS tipo, avg((datos->>'herramientas')::numeric) AS herramientas\nFROM events WHERE tipo = 'subagente' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1 ORDER BY 2 DESC",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "noValue": "Sin subagentes en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [],
+          "fields": "/^herramientas$/",
+          "values": true
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Últimos 20 subagentes",
+      "description": "Los 20 subagentes más recientes con su resultado. «verificacion» verde = sus pruebas pasaron; rojo = fallaron; sin-pruebas = no había nada que correr. «bloqueos_verificacion» = veces que el harness lo detuvo por no probar bien: lo ideal es 0. «segundos» alto o muchos «mensajes» indican un encargo largo.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 22,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT ts AS \"hora\", COALESCE(NULLIF(agente, ''), datos->>'subagente', '(sin tipo)') AS tipo, datos->>'modelo' AS modelo, datos->>'verificacion' AS verificacion,\n       (datos->>'bloqueos_verificacion')::int AS bloqueos_verificacion, (datos->>'segundos')::numeric AS segundos,\n       (datos->>'herramientas')::int AS herramientas, (datos->>'mensajes')::int AS mensajes,\n       (datos->>'tokens_entrada')::bigint + (datos->>'tokens_salida')::bigint AS tokens_e_s\nFROM events WHERE tipo = 'subagente' AND $__timeFilter(ts) AND sesion ~ '$sesion' ORDER BY ts DESC LIMIT 20",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Sin subagentes en el periodo"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "verificacion"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "verde": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "rojo": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "sin-pruebas": {
+                        "color": "text",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Reglas",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Bloqueos por regla a lo largo del tiempo",
+      "description": "Cuántas veces por día bloqueó cada regla una acción. Cada color es una regla. Una regla que bloquea mucho puede estar bien (evita errores) o puede estar mal redactada (molesta sin ayudar). Alarma: una regla con picos grandes de golpe, o la misma regla bloqueando decenas de veces a un mismo subagente (no entiende cómo cumplirla).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT $__timeGroupAlias(ts, '1d'), COALESCE(datos->>'regla', '(sin regla)') AS metric, count(*) AS value\nFROM events WHERE tipo = 'bloqueo' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1, 2 ORDER BY 1",
           "format": "time_series",
           "editorMode": "code",
           "rawQuery": true
@@ -108,7 +621,17 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ms"
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Sin bloqueos en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            },
+            "barAlignment": 0
+          }
         },
         "overrides": []
       },
@@ -117,60 +640,28 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "sum"
           ]
+        },
+        "tooltip": {
+          "mode": "multi"
         }
       }
     },
     {
-      "id": 3,
-      "title": "Latencia de hooks por evento",
+      "id": 15,
       "type": "table",
-      "gridPos": {
-        "x": 0,
-        "y": 8,
-        "w": 12,
-        "h": 8
-      },
+      "title": "Reglas sin disparos en el periodo",
+      "description": "Reglas que bloqueaban o se marcaban antes pero NO se han disparado en el periodo elegido (con la fecha de su último disparo). Que una regla calle puede ser buena señal (ya se cumple) o que dejó de aplicarse. Limitación: solo conoce reglas que se han disparado alguna vez; la lista completa de reglas está en la bóveda de Ying. No depende del filtro de sesión.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "ying-harness"
       },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "ying-harness"
-          },
-          "rawSql": "SELECT datos->>'evento' AS evento, count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY (datos->>'ms')::float) AS p50_ms, percentile_cont(0.95) WITHIN GROUP (ORDER BY (datos->>'ms')::float) AS p95_ms FROM events WHERE tipo = 'hook' AND $__timeFilter(ts) GROUP BY 1 ORDER BY 4 DESC",
-          "format": "table",
-          "editorMode": "code",
-          "rawQuery": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {
-        "showHeader": true
-      }
-    },
-    {
-      "id": 4,
-      "title": "Encargos por subagente",
-      "type": "bargauge",
       "gridPos": {
         "x": 12,
-        "y": 8,
-        "w": 12,
+        "y": 31,
+        "w": 6,
         "h": 8
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "ying-harness"
       },
       "targets": [
         {
@@ -179,40 +670,96 @@
             "type": "grafana-postgresql-datasource",
             "uid": "ying-harness"
           },
-          "rawSql": "SELECT COALESCE(datos->>'subagente', '(sin nombre)') AS subagente, count(*) AS n FROM events WHERE tipo = 'encargo' AND $__timeFilter(ts) GROUP BY 1 ORDER BY 2 DESC",
+          "rawSql": "SELECT regla, max(ts) AS ultimo_disparo, count(*) AS disparos_historicos\nFROM (SELECT datos->>'regla' AS regla, ts FROM events WHERE tipo IN ('bloqueo', 'marca') AND datos->>'regla' IS NOT NULL) AS disparos\nGROUP BY 1 HAVING max(ts) < $__timeFrom() ORDER BY 2 DESC",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "Todas las reglas conocidas se dispararon en el periodo"
+        },
         "overrides": []
       },
       "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 16,
+      "type": "barchart",
+      "title": "Bytes de reglas inyectadas frente al brief",
+      "description": "Por cada tipo de subagente, el tamaño medio (en bytes, aprox. 1 byte = 1 letra) del encargo que escribió Claude («brief») frente al de las reglas que el harness le añade. Si las reglas pesan mucho más que el brief, el subagente gasta más contexto en reglas que en la tarea. Bueno: reglas en el mismo orden de magnitud que el brief o menos.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 31,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT COALESCE(datos->>'subagente', '(sin tipo)') AS tipo, avg((datos->>'bytes_brief')::numeric) AS brief, avg((datos->>'bytes_reglas')::numeric) AS reglas\nFROM events WHERE tipo = 'encargo' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1 ORDER BY 2 DESC",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "Sin encargos en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "tipo",
         "orientation": "horizontal",
-        "displayMode": "gradient",
-        "showUnfilled": true,
-        "reduceOptions": {
-          "calcs": [],
-          "fields": "/^n$/",
-          "values": true
+        "legend": {
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
         }
       }
     },
     {
-      "id": 5,
-      "title": "Verificaciones verde / rojo",
-      "type": "piechart",
+      "id": 17,
+      "type": "row",
+      "title": "Verificación",
+      "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 16,
-        "w": 8,
-        "h": 8
+        "y": 39,
+        "w": 24,
+        "h": 1
       },
+      "panels": []
+    },
+    {
+      "id": 18,
+      "type": "barchart",
+      "title": "Verificaciones verde / rojo por tipo",
+      "description": "Cuántas veces las pruebas de cada tipo de subagente terminaron en verde (todo pasó), rojo (algo falló) o sin-transcript (no se pudo comprobar). Bueno: casi todo verde. Malo: muchos rojos en un mismo tipo, que indica un subagente que entrega trabajo sin probarlo bien.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
       },
       "targets": [
         {
@@ -221,14 +768,17 @@
             "type": "grafana-postgresql-datasource",
             "uid": "ying-harness"
           },
-          "rawSql": "SELECT COALESCE(datos->>'estado', '(sin estado)') AS estado, count(*) AS n FROM events WHERE tipo = 'verificacion' AND $__timeFilter(ts) GROUP BY 1",
+          "rawSql": "SELECT COALESCE(NULLIF(agente, ''), '(principal)') AS tipo,\n       count(*) FILTER (WHERE datos->>'estado' = 'verde') AS verde,\n       count(*) FILTER (WHERE datos->>'estado' = 'rojo') AS rojo,\n       count(*) FILTER (WHERE datos->>'estado' = 'sin-transcript') AS sin_transcript\nFROM events WHERE tipo = 'verificacion' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1 ORDER BY 1",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin verificaciones en el periodo"
+        },
         "overrides": [
           {
             "matcher": {
@@ -259,39 +809,50 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sin_transcript"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              }
+            ]
           }
         ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [],
-          "fields": "/^n$/",
-          "values": true
-        },
-        "pieType": "donut",
+        "xField": "tipo",
+        "orientation": "horizontal",
+        "stacking": "normal",
         "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "values": [
-            "value",
-            "percent"
-          ]
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
         }
       }
     },
     {
-      "id": 6,
-      "title": "Eventos por día",
-      "type": "barchart",
-      "gridPos": {
-        "x": 8,
-        "y": 16,
-        "w": 16,
-        "h": 8
-      },
+      "id": 19,
+      "type": "timeseries",
+      "title": "Segundos de pruebas por tipo",
+      "description": "Cuánto tardaron en promedio las pruebas que corre el harness al verificar el trabajo de cada tipo de subagente, por día. Bueno: estable y bajo (segundos). Malo: una subida sostenida, porque cada verificación hace esperar al subagente y consume tiempo.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
       },
       "targets": [
         {
@@ -300,28 +861,356 @@
             "type": "grafana-postgresql-datasource",
             "uid": "ying-harness"
           },
-          "rawSql": "SELECT date_trunc('day', ts) AS time, tipo AS metric, count(*) AS value FROM events WHERE $__timeFilter(ts) GROUP BY 1, 2 ORDER BY 1",
+          "rawSql": "SELECT $__timeGroupAlias(ts, '1d'), COALESCE(NULLIF(agente, ''), '(principal)') AS metric, avg((datos->>'segundos')::numeric) AS value\nFROM events WHERE tipo = 'verificacion' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1, 2 ORDER BY 1",
           "format": "time_series",
           "editorMode": "code",
           "rawQuery": true
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "s",
+          "noValue": "Sin verificaciones en el periodo",
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "lineWidth": 2
+          }
+        },
         "overrides": []
       },
       "options": {
-        "xTickLabelRotation": 0,
-        "stacking": "normal",
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "RAG",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Latencia de la búsqueda RAG por bóveda (p50 / p95, ms)",
+      "description": "Cuánto tarda la búsqueda en la bóveda de notas (RAG), por día y bóveda. p50 = lo típico; p95 = lo que supera 1 de cada 20 búsquedas. Bueno: p50 por debajo de 3000 ms. Malo: p95 de más de 10000 ms, porque el agente espera mucho y el hook puede agotar su tiempo límite.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT $__timeGroupAlias(ts, '1d'), (datos->>'boveda') || ' p50' AS metric,\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY (datos->>'ms')::numeric) AS value\nFROM events WHERE tipo = 'rag' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1, 2",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT $__timeGroupAlias(ts, '1d'), (datos->>'boveda') || ' p95' AS metric,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY (datos->>'ms')::numeric) AS value\nFROM events WHERE tipo = 'rag' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1, 2",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "Sin búsquedas en el periodo",
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Fallos de la búsqueda RAG",
+      "description": "Cuántas búsquedas en la bóveda fallaron (ok = falso) por día. Bueno: 0. Cualquier valor mayor significa que el agente se quedó sin contexto de la bóveda esa vez (por ejemplo, el modelo de búsqueda no cargó); si se repite, hay que revisar.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 49,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT $__timeGroupAlias(ts, '1d'), COALESCE(datos->>'boveda', '(sin bóveda)') AS metric, count(*) AS value\nFROM events WHERE tipo = 'rag' AND datos->>'ok' = 'false' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1, 2 ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Sin fallos en el periodo",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70
+          }
+        },
+        "overrides": []
+      },
+      "options": {
         "legend": {
           "displayMode": "list",
           "placement": "bottom"
         },
-        "xField": "time"
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Calidad de la búsqueda RAG (acierto y MRR)",
+      "description": "Qué tan bien encuentra la búsqueda lo que se le pregunta, medido con preguntas de prueba por bóveda. «acierto» = fracción de preguntas cuya respuesta correcta sale entre los 5 primeros resultados; «mrr» = qué tan arriba sale (1 = siempre primero). Ambos van de 0 a 1. Bueno: acierto 0,9 o más y mrr 0,7 o más. Malo: acierto por debajo de 0,7, la bóveda necesita mejores notas.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 49,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT ts AS time, (datos->>'boveda') || ' acierto' AS metric, (datos->>'acierto')::numeric AS value\nFROM events WHERE tipo = 'rag_eval' AND $__timeFilter(ts) AND sesion ~ '$sesion' ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT ts AS time, (datos->>'boveda') || ' mrr' AS metric, (datos->>'mrr')::numeric AS value\nFROM events WHERE tipo = 'rag_eval' AND $__timeFilter(ts) AND sesion ~ '$sesion' ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "max": 1,
+          "noValue": "Aún no hay evaluaciones (corre «vault.sh eval»)",
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "lineWidth": 2
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.7
+              },
+              {
+                "color": "green",
+                "value": 0.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Hooks (lógica interna)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 57,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "Latencia de la lógica interna de los hooks por evento (ms)",
+      "description": "Cuánto tarda el código propio de cada hook del harness, agrupado por el evento de Claude Code que lo dispara (PreToolUse, PostToolUse…). NO incluye el arranque de Python: la duración real está en el tablero «Claude Code». p50 = típico, p95 = casos lentos. Bueno: p95 por debajo de 100 ms (verde). Regular: 100-500 ms. Malo: más de 500 ms (rojo), porque se paga en cada herramienta que usa Claude.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ying-harness"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 58,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ying-harness"
+          },
+          "rawSql": "SELECT datos->>'evento' AS evento, count(*) AS ejecuciones,\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY (datos->>'ms')::numeric) AS p50,\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY (datos->>'ms')::numeric) AS p95,\n       max((datos->>'ms')::numeric) AS maximo\nFROM events WHERE tipo = 'hook' AND $__timeFilter(ts) AND sesion ~ '$sesion' GROUP BY 1 ORDER BY 4 DESC",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Sin hooks en el periodo",
+          "unit": "ms",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ejecuciones"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 100
+                    },
+                    {
+                      "color": "red",
+                      "value": 500
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
       }
     }
-  ],
-  "annotations": {
-    "list": []
-  }
+  ]
 }

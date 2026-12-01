@@ -19,6 +19,12 @@ services:
     environment:
       # Segunda configuración del collector: redacción de datos sensibles (se fusiona con la de la imagen).
       OTELCOL_EXTRA_ARGS: "--config=file:/otel-lgtm/libra-redact.yaml"
+      # Retención de 30 días (720h) en los tres almacenes; cambiar LGTM_RETENTION (en infra/.env o en el entorno) y recrear lgtm.
+      #   Prometheus: --storage.tsdb.retention.time; Loki: compactor con borrado (retention-enabled + delete-request-store);
+      #   Tempo 3: backend-scheduler y backend-worker (block-retention; por defecto 14 días).
+      PROMETHEUS_EXTRA_ARGS: "--storage.tsdb.retention.time=${LGTM_RETENTION:-720h}"
+      LOKI_EXTRA_ARGS: "-store.retention=${LGTM_RETENTION:-720h} -compactor.retention-enabled=true -compactor.delete-request-store=filesystem -compactor.working-directory=/data/loki/retention"
+      TEMPO_EXTRA_ARGS: "-backend-scheduler.provider.work.compaction.block-retention=${LGTM_RETENTION:-720h} -backend-worker.compaction.block-retention=${LGTM_RETENTION:-720h}"
     depends_on:
       harness-db:
         condition: service_healthy

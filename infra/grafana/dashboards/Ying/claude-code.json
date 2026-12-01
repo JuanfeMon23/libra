@@ -6,99 +6,97 @@
     "claude-code"
   ],
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "timezone": "browser",
-  "refresh": "30s",
+  "refresh": "1m",
   "time": {
-    "from": "now-24h",
+    "from": "now-7d",
     "to": "now"
   },
+  "description": "Costo, tokens, caché, latencia de la API, herramientas y hooks de Claude Code. Fuentes: Prometheus (métricas acumuladas) y Loki (eventos).",
+  "links": [
+    {
+      "title": "Ying · harness",
+      "type": "link",
+      "icon": "dashboard",
+      "url": "/d/ying-harness",
+      "targetBlank": false,
+      "keepTime": true,
+      "includeVars": false,
+      "tooltip": "Abre el tablero de salud del harness."
+    }
+  ],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "session",
+        "label": "Sesión",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(claude_code_session_count_total, session_id)",
+          "refId": "session"
+        },
+        "definition": "label_values(claude_code_session_count_total, session_id)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 2,
+        "sort": 0,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
   },
   "panels": [
     {
       "id": 1,
-      "title": "Tokens (rango)",
-      "type": "stat",
+      "type": "text",
+      "title": "Cómo leer este tablero",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 6,
-        "h": 4
+        "w": 24,
+        "h": 7
       },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase({__name__=~\"claude_code_token_usage.*_total\"}[$__range]))",
-          "legendFormat": "",
-          "range": false,
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
+      "options": {
+        "mode": "markdown",
+        "content": "**Qué es:** lo que Claude Code reporta de sí mismo: cuánto cuesta (USD), cuántos tokens usa, qué tan rápida es la API y qué herramientas y hooks ejecuta. No se guarda nada del texto de tus mensajes ni de las respuestas (llega redactado); solo conteos y tiempos.\n**Periodo y sesión:** elige el periodo arriba a la derecha. «Sesión» filtra a una sola sesión de Claude Code; en «Todas» se ve todo. Los paneles de herramientas no se pueden filtrar por sesión (Claude Code no la reporta en esos eventos).\n**Cómo leer los números:** el costo y los tokens se muestran como lo gastado en cada día; los porcentajes de caché y de éxito: más alto es mejor. Los tiempos: más bajo es mejor.\n**Colores:** verde = bien, amarillo = vigilar, rojo = mal. La «i» de cada panel explica qué mide y qué valor es bueno.\n**Paneles vacíos:** líneas de código, commits y pull requests solo aparecen cuando Claude Code los emite; mientras tanto dicen «Aún sin datos». Los errores de la API en cero son lo normal."
       }
     },
     {
       "id": 2,
-      "title": "Costo USD (rango)",
-      "type": "stat",
+      "type": "row",
+      "title": "Costo",
+      "collapsed": false,
       "gridPos": {
-        "x": 6,
-        "y": 0,
-        "w": 6,
-        "h": 4
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 1
       },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase({__name__=~\"claude_code_cost_usage.*_total\"}[$__range]))",
-          "legendFormat": "",
-          "range": false,
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD"
-        },
-        "overrides": []
-      }
+      "panels": []
     },
     {
       "id": 3,
-      "title": "Sesiones (rango)",
       "type": "stat",
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 6,
-        "h": 4
-      },
+      "title": "Costo del periodo (USD)",
+      "description": "Cuánto cuesta lo que Claude Code usó en el periodo elegido, a precio de lista de la API. Con suscripción no es lo que se paga realmente, pero sirve para comparar días y modelos. Referencia: no hay un valor «bueno» fijo; vigila saltos respecto a un día normal.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 6,
+        "h": 5
       },
       "targets": [
         {
@@ -107,7 +105,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"claude_code_session_count.*_total\"}[$__range]))",
+          "expr": "sum((max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[$__range]) - (max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[$__range] offset $__range) or max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[$__range]) * 0)))",
           "legendFormat": "",
           "range": false,
           "instant": true
@@ -115,24 +113,37 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "currencyUSD",
+          "noValue": "Sin datos en el periodo",
+          "decimals": 2
         },
         "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
       }
     },
     {
       "id": 4,
-      "title": "Líneas de código (rango)",
       "type": "stat",
-      "gridPos": {
-        "x": 18,
-        "y": 0,
-        "w": 6,
-        "h": 4
-      },
+      "title": "Costo últimas 24 h (USD)",
+      "description": "Lo gastado en las últimas 24 horas. Úsalo para ver cuánto va «hoy» sin esperar a que el gráfico diario cierre el día.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 8,
+        "w": 6,
+        "h": 5
       },
       "targets": [
         {
@@ -141,7 +152,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"claude_code_lines_of_code_count.*_total\"}[$__range]))",
+          "expr": "sum((max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[24h]) - (max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[24h] offset 24h) or max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[24h]) * 0)))",
           "legendFormat": "",
           "range": false,
           "instant": true
@@ -149,24 +160,37 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "currencyUSD",
+          "noValue": "Sin datos en el periodo",
+          "decimals": 2
         },
         "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
       }
     },
     {
       "id": 5,
-      "title": "Tokens por tipo",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 4,
-        "w": 12,
-        "h": 8
-      },
+      "type": "stat",
+      "title": "Costo medio por sesión (USD)",
+      "description": "Costo del periodo dividido entre las sesiones que hubo. Sirve para comparar: una sesión larga con muchos subagentes cuesta mucho más que una corta. Un valor que se dispara suele significar sesiones con contextos enormes o muchos subagentes.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 6,
+        "h": 5
       },
       "targets": [
         {
@@ -175,19 +199,117 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (type) (increase({__name__=~\"claude_code_token_usage.*_total\"}[$__rate_interval]))",
-          "legendFormat": "{{type}}",
-          "range": true
+          "expr": "sum((max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[$__range]) - (max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[$__range] offset $__range) or max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[$__range]) * 0))) / sum((max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[$__range]) - (max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[$__range] offset $__range) or max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[$__range]) * 0)))",
+          "legendFormat": "",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "noValue": "Sin datos en el periodo",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Sesiones en el periodo",
+      "description": "Cuántas sesiones de Claude Code se abrieron en el periodo elegido.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 8,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[$__range]) - (max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[$__range] offset $__range) or max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[$__range]) * 0)))",
+          "legendFormat": "",
+          "range": false,
+          "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "noValue": "Sin datos en el periodo",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Costo por día y modelo (USD)",
+      "description": "Dólares gastados cada día, un color por modelo (Opus cuesta mucho más que Sonnet y este más que Haiku). Cada barra es un día completo (UTC); lo de hoy está en «Costo últimas 24 h». Bueno: costo estable, con el modelo más barato haciendo el trabajo simple. Malo: un día muy por encima de los demás; mira qué modelo lo causó.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (model) ((max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "{{model}}",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "noValue": "Sin gasto en el periodo",
           "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
             "stacking": {
               "mode": "normal"
-            },
-            "fillOpacity": 20
+            }
           }
         },
         "overrides": []
@@ -197,111 +319,28 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "sum"
           ]
-        }
-      }
-    },
-    {
-      "id": 6,
-      "title": "Costo por modelo (USD)",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 4,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (model) (increase({__name__=~\"claude_code_cost_usage.*_total\"}[$__rate_interval]))",
-          "legendFormat": "{{model}}",
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD"
         },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        }
-      }
-    },
-    {
-      "id": 7,
-      "title": "Líneas añadidas / eliminadas",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 12,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (type) (increase({__name__=~\"claude_code_lines_of_code_count.*_total\"}[$__rate_interval]))",
-          "legendFormat": "{{type}}",
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
+        "tooltip": {
+          "mode": "multi"
         }
       }
     },
     {
       "id": 8,
-      "title": "Sesiones",
       "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 12,
-        "w": 12,
-        "h": 8
-      },
+      "title": "Costo por origen (query_source, USD por día)",
+      "description": "Quién generó el gasto: «main» es la conversación principal, «subagent» los subagentes y «auxiliary» las tareas internas de Claude Code (resumir, titular…). Si los subagentes o los auxiliares pesan más que la conversación principal, el gasto está en la maquinaria y no en lo que pediste. Cada barra es un día (UTC).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 8
       },
       "targets": [
         {
@@ -310,14 +349,24 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase({__name__=~\"claude_code_session_count.*_total\"}[$__rate_interval]))",
-          "legendFormat": "sesiones",
-          "range": true
+          "expr": "sum by (query_source) ((max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "{{query_source}}",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "currencyUSD",
+          "noValue": "Sin gasto en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
         },
         "overrides": []
       },
@@ -326,14 +375,1204 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Costo por hora y modelo (USD)",
+      "description": "Lo mismo que el costo por día pero por horas, para ver lo de hoy sin esperar a que cierre el día. Útil para encontrar en qué hora se disparó el gasto. Un pico aislado suele ser un subagente grande.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (model) ((max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1h]) - (max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1h] offset 1h) or max_over_time(claude_code_cost_usage_USD_total{session_id=~\"$session\"}[1h]) * 0)))",
+          "legendFormat": "{{model}}",
+          "range": true,
+          "instant": false,
+          "interval": "1h"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "noValue": "Sin gasto en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Tokens y caché",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Tokens por tipo y día",
+      "description": "Tokens (trozos de texto) que consumió Claude Code cada día: input (lo nuevo que lee), output (lo que escribe), cacheRead (contexto reutilizado de la caché, barato) y cacheCreation (contexto que se guarda en caché por primera vez). Bueno: cacheRead mucho mayor que input. Malo: input alto y cacheRead bajo, porque se paga el contexto completo cada vez. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (type) ((max_over_time(claude_code_token_usage_tokens_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_token_usage_tokens_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_token_usage_tokens_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "{{type}}",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin tokens en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Acierto de caché del periodo (%)",
+      "description": "Del contexto que Claude Code leyó, qué parte salió de la caché: cacheRead / (input + cacheRead + cacheCreation). Mientras más alto, más barato y rápido. Bueno: 85 % o más (verde). Regular: 60-85 %. Malo: menos de 60 % (rojo): se reenvía casi todo el contexto cada vez.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * sum((max_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\", session_id=~\"$session\"}[$__range]) - (max_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\", session_id=~\"$session\"}[$__range] offset $__range) or max_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\", session_id=~\"$session\"}[$__range]) * 0))) / sum((max_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\", session_id=~\"$session\"}[$__range]) - (max_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\", session_id=~\"$session\"}[$__range] offset $__range) or max_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\", session_id=~\"$session\"}[$__range]) * 0)))",
+          "legendFormat": "",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "Sin datos en el periodo",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 60
+              },
+              {
+                "color": "green",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Tokens de salida del periodo",
+      "description": "Cuántos tokens escribió el modelo (código, respuestas) en el periodo. Es lo más caro por token; lo normal es que sea mucho menor que los tokens leídos de caché.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 28,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((max_over_time(claude_code_token_usage_tokens_total{type=\"output\", session_id=~\"$session\"}[$__range]) - (max_over_time(claude_code_token_usage_tokens_total{type=\"output\", session_id=~\"$session\"}[$__range] offset $__range) or max_over_time(claude_code_token_usage_tokens_total{type=\"output\", session_id=~\"$session\"}[$__range]) * 0)))",
+          "legendFormat": "",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin datos en el periodo",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Acierto de caché por día (%)",
+      "description": "Igual que el acierto del periodo pero día por día, para ver si empeora. Línea verde sobre 85 %; por debajo de 60 % es malo. Una caída suele pasar tras cambiar de modelo o cuando el contexto de reglas inyectado cambia en cada mensaje. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * sum((max_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\", session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\", session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\", session_id=~\"$session\"}[1d]) * 0))) / sum((max_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\", session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\", session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\", session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "acierto de caché",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "noValue": "Sin datos en el periodo",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "always"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 60
+              },
+              {
+                "color": "green",
+                "value": 85
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "row",
+      "title": "API",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Latencia de la API p50 / p95 (ms)",
+      "description": "Cuánto tarda la API de Anthropic en terminar cada petición, por modelo. p50 = lo típico; p95 = lo que supera 1 de cada 20 peticiones. Bueno: p50 de pocos segundos y p95 sin picos extremos. Malo: p95 de más de 60000 ms (1 minuto) de forma repetida: la API está lenta o las respuestas son enormes.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {service_name=\"claude-code\"} | event_name=\"api_request\" | session_id=~\"$session\" | unwrap duration_ms | __error__=\"\" [$__auto]) by (model)",
+          "legendFormat": "{{model}} p50",
+          "queryType": "range"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {service_name=\"claude-code\"} | event_name=\"api_request\" | session_id=~\"$session\" | unwrap duration_ms | __error__=\"\" [$__auto]) by (model)",
+          "legendFormat": "{{model}} p95",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "Sin peticiones en el periodo",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
             "max"
           ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Tiempo hasta el primer token p50 / p95 (ms)",
+      "description": "Cuánto se espera hasta que empieza a llegar la respuesta (la sensación de «está pensando»). Bueno: p50 por debajo de 1500 ms. Malo: p95 de más de 5000 ms de forma sostenida: la interfaz se siente colgada.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {service_name=\"claude-code\"} | event_name=\"api_request\" | session_id=~\"$session\" | unwrap ttft_ms | __error__=\"\" [$__auto]) by (model)",
+          "legendFormat": "{{model}} p50",
+          "queryType": "range"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {service_name=\"claude-code\"} | event_name=\"api_request\" | session_id=~\"$session\" | unwrap ttft_ms | __error__=\"\" [$__auto]) by (model)",
+          "legendFormat": "{{model}} p95",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "Sin peticiones en el periodo",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Errores de la API",
+      "description": "Peticiones a la API que fallaron (límite de uso, sobrecarga, red…), contadas por intervalo. Bueno: 0 (la línea no aparece). Malo: errores repetidos; Claude Code reintenta y todo se vuelve más lento. Si el panel dice «Sin errores», todo bien.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (model) (count_over_time({service_name=\"claude-code\"} | event_name=\"api_error\" | session_id=~\"$session\" [$__auto]))",
+          "legendFormat": "{{model}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin errores en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Peticiones a la API por origen",
+      "description": "Cuántas peticiones a la API se hicieron, por origen: conversación principal, subagentes, auxiliares o SDK (las sesiones sin interfaz como `claude -p`). Sirve para entender de dónde viene la carga. No hay un valor bueno o malo; mira cambios bruscos.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (query_source) (count_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | session_id=~\"$session\" [$__auto]))",
+          "legendFormat": "{{query_source}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin peticiones en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "Herramientas",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 21,
+      "type": "bargauge",
+      "title": "Usos por herramienta",
+      "description": "Cuántas veces se usó cada herramienta de Claude Code (Read, Edit, Bash…) en el periodo. Muestra en qué se va el trabajo. No hay valor bueno o malo; un uso desproporcionado de Bash o de Read repetido suele indicar que algo se hace a base de tanteo. No se puede filtrar por sesión.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 57,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (tool_name) (count_over_time({service_name=\"claude-code\"} | event_name=\"tool_result\" [$__range]))",
+          "legendFormat": "{{tool_name}}",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Sin herramientas en el periodo"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "bargauge",
+      "title": "Éxito por herramienta (%)",
+      "description": "De las veces que se usó cada herramienta, qué porcentaje terminó bien. Bueno: 95 % o más (verde). Regular: 80-95 %. Malo: menos de 80 % (rojo): esa herramienta falla a menudo (permisos, comandos mal armados). Ojo: Bash y Edit fallan algo con normalidad.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 57,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "100 * sum by (tool_name) (count_over_time({service_name=\"claude-code\"} | event_name=\"tool_result\" | success=\"true\" [$__range])) / sum by (tool_name) (count_over_time({service_name=\"claude-code\"} | event_name=\"tool_result\" [$__range]))",
+          "legendFormat": "{{tool_name}}",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "decimals": 1,
+          "noValue": "Sin herramientas en el periodo",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 80
+              },
+              {
+                "color": "green",
+                "value": 95
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "bargauge",
+      "title": "Duración p95 por herramienta (ms)",
+      "description": "Tiempo que tardan en terminar el 95 % de los usos de cada herramienta (el 5 % más lento queda fuera). Bueno: menos de 1000 ms (verde) para Read y Edit. Regular: 1-10 s. Malo: más de 10 s (rojo). Bash puede tardar más porque corre pruebas o instalaciones; ahí es esperado.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 57,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {service_name=\"claude-code\"} | event_name=\"tool_result\" | unwrap duration_ms | __error__=\"\" [$__range]) by (tool_name)",
+          "legendFormat": "{{tool_name}}",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "Sin herramientas en el periodo",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1000
+              },
+              {
+                "color": "red",
+                "value": 10000
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Hooks (duración real)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 65,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Duración real de los hooks p50 / p95 (ms) por evento",
+      "description": "Cuánto tarda de verdad cada tanda de hooks, desde que Claude Code los lanza hasta que terminan, agrupados por evento (PreToolUse, Stop…). A diferencia del tablero del harness, incluye el arranque de Python, así que es lo que de verdad se espera. Bueno: p95 por debajo de 1000 ms. Regular: 1-3 s. Malo: más de 3 s sostenido, porque se paga en cada herramienta o al terminar cada turno.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 66,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {service_name=\"claude-code\"} | event_name=\"hook_execution_complete\" | session_id=~\"$session\" | unwrap total_duration_ms | __error__=\"\" [$__auto]) by (hook_event)",
+          "legendFormat": "{{hook_event}} p50",
+          "queryType": "range"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {service_name=\"claude-code\"} | event_name=\"hook_execution_complete\" | session_id=~\"$session\" | unwrap total_duration_ms | __error__=\"\" [$__auto]) by (hook_event)",
+          "legendFormat": "{{hook_event}} p95",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "Sin hooks en el periodo",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "always"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1000
+              },
+              {
+                "color": "red",
+                "value": 3000
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "row",
+      "title": "Actividad",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 74,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Sesiones por día",
+      "description": "Cuántas sesiones de Claude Code se abrieron cada día (UTC). Es solo una medida de uso. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 75,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_session_count_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "sesiones",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Sin sesiones en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Tiempo activo por día",
+      "description": "Tiempo en que Claude Code estuvo trabajando de verdad: «user» es el que pasas escribiendo o leyendo y «cli» el que gasta el programa ejecutando. No es el tiempo con la ventana abierta. Útil para ver cuánto del tiempo trabaja la herramienta por sí sola. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 75,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (type) ((max_over_time(claude_code_active_time_seconds_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_active_time_seconds_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_active_time_seconds_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "{{type}}",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "Sin actividad en el periodo",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "row",
+      "title": "Código producido (aparecen cuando Claude Code los emite)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 83,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Líneas de código por día",
+      "description": "Líneas añadidas y quitadas por Claude Code cada día. Solo informa de actividad; no es medida de calidad. Vacío mientras la métrica no exista. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 84,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (type) ((max_over_time(claude_code_lines_of_code_count_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_lines_of_code_count_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_lines_of_code_count_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "{{type}}",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Aún sin datos: Claude Code no ha emitido esta métrica",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Commits por día",
+      "description": "Commits creados por Claude Code cada día. Vacío mientras la métrica no exista. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 84,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((max_over_time(claude_code_commit_count_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_commit_count_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_commit_count_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "commits",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Aún sin datos: Claude Code no ha emitido esta métrica",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Pull requests por día",
+      "description": "Pull requests abiertos por Claude Code cada día. Vacío mientras la métrica no exista. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 84,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum((max_over_time(claude_code_pull_request_count_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_pull_request_count_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_pull_request_count_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "pull requests",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Aún sin datos: Claude Code no ha emitido esta métrica",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Decisiones sobre ediciones por día",
+      "description": "Cuántas ediciones de código fueron aceptadas o rechazadas (por herramienta). Muchos rechazos indican que las propuestas no convencen. Vacío mientras la métrica no exista. Cada barra es un día completo (UTC): el día en curso aparece cuando termina.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 84,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (decision) ((max_over_time(claude_code_code_edit_tool_decision_total{session_id=~\"$session\"}[1d]) - (max_over_time(claude_code_code_edit_tool_decision_total{session_id=~\"$session\"}[1d] offset 1d) or max_over_time(claude_code_code_edit_tool_decision_total{session_id=~\"$session\"}[1d]) * 0)))",
+          "legendFormat": "{{decision}}",
+          "range": true,
+          "instant": false,
+          "interval": "1d"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Aún sin datos: Claude Code no ha emitido esta métrica",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
         }
       }
     }
-  ],
-  "annotations": {
-    "list": []
-  }
+  ]
 }
