@@ -1,0 +1,68 @@
+# Observabilidad de desarrollo de Libra: todo en contenedor.
+#   lgtm        Grafana + Loki + Tempo + Prometheus + OTel Collector (grafana/otel-lgtm)
+#   harness-db  PostgreSQL con la telemetría del harness Ying (tabla events)
+# Uso: docker compose -f infra/compose.yaml up -d   (requiere infra/.env, ver scripts/write-env.ps1)
+name: libra-observability
+
+services:
+  lgtm:
+    # v0.41.2 (Grafana 13.3.1, Tempo 3.1.1, Loki 3.7.10, Prometheus 3.16.0, otelcol-contrib 0.165.0)
+    image: grafana/otel-lgtm:v0.41.2@sha256:79dbbe04d810bfe93fd0310610a1643ba4ed420e7432143a810e71e9cba2541e
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3900:3000"   # Grafana
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+      - "127.0.0.1:4318:4318"   # OTLP HTTP
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Segunda configuración del collector: redacción de datos sensibles (se fusiona con la de la imagen).
+      OTELCOL_EXTRA_ARGS: "--config=file:/otel-lgtm/libra-redact.yaml"
+    depends_on:
+      harness-db:
+        condition: service_healthy
+    networks:
+      libra:
+        aliases: [lgtm, otel-collector]   # otros contenedores envían OTLP a http://lgtm:4318
+    volumes:
+      - lgtm-data:/data
+      - ./otelcol/redact.yaml:/otel-lgtm/libra-redact.yaml:ro
+      - ./grafana/provisioning/datasources/datasources.yaml:/otel-lgtm/grafana/conf/provisioning/datasources/grafana-datasources.yaml:ro
+      - ./grafana/provisioning/dashboards/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/grafana-dashboards.yaml:ro
+      - ./grafana/dashboards:/var/lib/libra-dashboards:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && curl -fsS http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  harness-db:
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5442:5432"   # los hooks del harness (en el host) envían aquí
+    env_file:
+      - path: .env
+        required: false
+    networks:
+      - libra
+    volumes:
+      - harness-db-data:/var/lib/postgresql
+      - ./harness-db/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - ./harness-db/schema.sql:/opt/harness-db/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d ying_telemetry"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+networks:
+  libra:
+    name: libra   # nombre fijo: otros composes la usan con `external: true`
+
+volumes:
+  lgtm-data:
+  harness-db-data:

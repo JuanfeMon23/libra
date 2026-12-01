@@ -1,0 +1,34 @@
+# Segunda barrera de privacidad (la primera es el SDK). Se fusiona sobre la config del collector de la imagen:
+# solo reemplaza la lista `processors` de cada pipeline; receptores y exportadores quedan como en la imagen.
+# Ver bóveda Libra: «Privacidad de la telemetria».
+processors:
+  transform/redact:
+    error_mode: ignore
+    trace_statements:
+      - delete_matching_keys(resource.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula)$")
+      - delete_matching_keys(span.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query|http\\.(request|response)\\.(body|header\\.(authorization|proxy-authorization|cookie|set-cookie|x-api-key)))$")
+      - replace_pattern(span.attributes["http.url"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(span.attributes["url.full"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(span.attributes["http.target"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(span.attributes["db.statement"], "'(?:[^']|'')*'", "?")
+      - replace_pattern(span.attributes["db.statement"], "\\b\\d+(?:\\.\\d+)?\\b", "?")
+      - replace_pattern(span.attributes["db.query.text"], "'(?:[^']|'')*'", "?")
+      - replace_pattern(span.attributes["db.query.text"], "\\b\\d+(?:\\.\\d+)?\\b", "?")
+    log_statements:
+      - delete_matching_keys(resource.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula)$")
+      - delete_matching_keys(log.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query|http\\.(request|response)\\.(body|header\\.(authorization|proxy-authorization|cookie|set-cookie|x-api-key)))$")
+      - replace_pattern(log.attributes["http.url"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(log.attributes["url.full"], "\\?.*$", "?[REDACTED]")
+      - replace_pattern(log.attributes["db.statement"], "'(?:[^']|'')*'", "?")
+    metric_statements:
+      - delete_matching_keys(resource.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula)$")
+      - delete_matching_keys(datapoint.attributes, "(?i)^(user\\.(email|full_name|name|document)|enduser\\.(id|document)|patient\\.document|document(_number)?|cedula|url\\.query)$")
+
+service:
+  pipelines:
+    traces:
+      processors: [transform/redact, batch]
+    metrics:
+      processors: [transform/redact, batch]
+    logs:
+      processors: [transform/redact, batch]
